@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+
+# Environment & secrets (keep .env.example)
+.env
+.env.local
+.env.*.local
+
+# Build & cache outputs
+dist/
+build/
+.expo/
+*.tsbuildinfo
+
+# Product docs & local AI tool config
+prd.txt
+ConceptualDataDesign.txt
+.claude/
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db

@@ -1,0 +1,483 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// -------------------------------------------------------------
+// ENUMS
+// -------------------------------------------------------------
+
+enum AccountStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+}
+
+enum MemberClassification {
+  EX_SERVICEMAN
+  FAMILY_OF_FALLEN_HERO
+}
+
+enum ApplicationStatus {
+  DRAFT
+  SUBMITTED
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+}
+
+enum MembershipStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCESS
+  FAILED
+  WAIVED
+}
+
+enum CardStatus {
+  PENDING
+  GENERATED
+  FAILED
+}
+
+enum AttachmentType {
+  IMAGE
+  PDF
+  VIDEO
+  LINK
+}
+
+enum SubmissionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum NotificationType {
+  ANNOUNCEMENT
+  MEMBERSHIP_UPDATE
+  SUBMISSION_UPDATE
+  SYSTEM
+}
+
+// -------------------------------------------------------------
+// 1. ACCOUNTS & ACCESS
+// -------------------------------------------------------------
+
+model Account {
+  id            String        @id @default(uuid())
+  mobileNumber  String?       @unique
+  email         String?       @unique
+  status        AccountStatus @default(PENDING)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  // Relations
+  adminRole              AdminRole?
+  sessions               AccountSession[]
+  memberProfile          MemberProfile?
+  applications           MembershipApplication[]
+  contentSubmissions     ContentSubmission[]
+  notifications          Notification[]
+  notificationPreference NotificationPreference?
+  adminActivities        AdminActivity[]
+  likes                  PostLike[]
+  comments               Comment[]
+  authoredPosts          Post[]
+  postDeletionRecords    PostDeletionRecord[]
+
+  @@map("accounts")
+}
+
+model AdminRole {
+  id          String   @id @default(uuid())
+  accountId   String   @unique
+  roleName    String   @default("ADMIN")
+  permissions Json?
+  assignedBy  String?
+  createdAt   DateTime @default(now())
+
+  account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@map("admin_roles")
+}
+
+model AccountSession {
+  id           String   @id @default(uuid())
+  accountId    String
+  tokenJti     String   @unique
+  deviceId     String?
+  deviceName   String?
+  ipAddress    String?
+  isActive     Boolean  @default(true)
+  lastActiveAt DateTime @default(now())
+  createdAt    DateTime @default(now())
+
+  account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId, isActive])
+  @@map("account_sessions")
+}
+
+// -------------------------------------------------------------
+// 2. MEMBER INFORMATION & PROFILES
+// -------------------------------------------------------------
+
+model Person {
+  id            String    @id @default(uuid())
+  firstName     String
+  lastName      String
+  serviceNumber String?
+  rank          String?
+  courseYear    Int?
+  unitArm       String?
+  dateOfBirth   DateTime?
+  contactNumber String?
+  email         String?
+  photoUrl      String?
+  isFallenHero  Boolean   @default(false)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  serviceDetails ServiceDetails?
+  memberProfile  MemberProfile?
+  fallenHeroLink FallenHeroLink?
+
+  @@index([serviceNumber])
+  @@index([rank])
+  @@index([courseYear])
+  @@map("persons")
+}
+
+model ServiceDetails {
+  id                String    @id @default(uuid())
+  personId          String    @unique
+  commissionDate    DateTime?
+  retirementDate    DateTime?
+  medalsDecorations String?
+  stationLocation   String?
+  bloodGroup        String?
+  remarks           String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  person Person @relation(fields: [personId], references: [id], onDelete: Cascade)
+
+  @@map("service_details")
+}
+
+model MemberProfile {
+  id             String               @id @default(uuid())
+  accountId      String               @unique
+  personId       String               @unique
+  classification MemberClassification
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+
+  account        Account         @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  person         Person          @relation(fields: [personId], references: [id], onDelete: Cascade)
+  familyMembers  FamilyMember[]
+  fallenHeroLink FallenHeroLink?
+  membership     Membership?
+
+  @@map("member_profiles")
+}
+
+model FamilyMember {
+  id              String   @id @default(uuid())
+  memberProfileId String
+  fullName        String
+  relationship    String
+  contactNumber   String?
+  isConfidential  Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  memberProfile MemberProfile @relation(fields: [memberProfileId], references: [id], onDelete: Cascade)
+
+  @@map("family_members")
+}
+
+model FallenHeroLink {
+  id                 String   @id @default(uuid())
+  memberProfileId    String   @unique
+  fallenHeroPersonId String   @unique // Guarantees ONLY ONE family account per fallen hero
+  relationshipToHero String
+  verificationDocUrl String?
+  createdAt          DateTime @default(now())
+
+  memberProfile    MemberProfile @relation(fields: [memberProfileId], references: [id], onDelete: Cascade)
+  fallenHeroPerson Person        @relation(fields: [fallenHeroPersonId], references: [id], onDelete: Cascade)
+
+  @@map("fallen_hero_links")
+}
+
+// -------------------------------------------------------------
+// 3. MEMBERSHIP & APPLICATIONS
+// -------------------------------------------------------------
+
+model MembershipApplication {
+  id                String               @id @default(uuid())
+  accountId         String
+  applicantType     MemberClassification
+  status            ApplicationStatus    @default(DRAFT)
+  applicationData   Json
+  documents         Json?                // URLs/S3 keys of uploaded verification docs
+  rejectionReason   String?
+  reviewerAccountId String?
+  reviewedAt        DateTime?
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+
+  account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId, status])
+  @@map("membership_applications")
+}
+
+model Membership {
+  id                      String           @id @default(uuid())
+  memberProfileId         String           @unique
+  membershipNumber        String           @unique
+  status                  MembershipStatus @default(ACTIVE)
+  activatedAt             DateTime         @default(now())
+  paymentWaiverReason     String?
+  paymentWaiverApprovedBy String?
+  createdAt               DateTime         @default(now())
+  updatedAt               DateTime         @updatedAt
+
+  memberProfile  MemberProfile   @relation(fields: [memberProfileId], references: [id], onDelete: Cascade)
+  payments       Payment[]
+  membershipCard MembershipCard?
+
+  @@map("memberships")
+}
+
+model Payment {
+  id                 String        @id @default(uuid())
+  membershipId       String
+  orderId            String        @unique // Razorpay Order ID
+  paymentId          String?       @unique // Razorpay Payment ID
+  signature          String?
+  amount             Int           // In Paise (e.g., 100000 = Rs 1,000)
+  currency           String        @default("INR")
+  status             PaymentStatus @default(PENDING)
+  waivedByAdminId    String?
+  waiverReason       String?
+  rawWebhookResponse Json?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  membership Membership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@index([paymentId])
+  @@map("payments")
+}
+
+model MembershipCard {
+  id                 String     @id @default(uuid())
+  membershipId       String     @unique
+  cardNumber         String     @unique
+  qrVerificationCode String     @unique @default(uuid())
+  status             CardStatus @default(PENDING)
+  downloadUrl        String?
+  failureReason      String?
+  generatedAt        DateTime?
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
+
+  membership Membership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+
+  @@index([qrVerificationCode])
+  @@map("membership_cards")
+}
+
+// -------------------------------------------------------------
+// 4. COMMUNITY & CONTENT
+// -------------------------------------------------------------
+
+model Category {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  slug        String   @unique
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  posts              Post[]
+  contentSubmissions ContentSubmission[]
+
+  @@map("categories")
+}
+
+model Post {
+  id              String   @id @default(uuid())
+  authorAccountId String
+  categoryId      String
+  title           String?
+  content         String
+  isArchived      Boolean  @default(false)
+  publishedAt     DateTime @default(now())
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  author      Account              @relation(fields: [authorAccountId], references: [id], onDelete: Cascade)
+  category    Category             @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  attachments Attachment[]
+  comments    Comment[]
+  likes       PostLike[]
+  deletion    PostDeletionRecord?
+
+  @@index([isArchived, publishedAt])
+  @@index([categoryId])
+  @@map("posts")
+}
+
+model Attachment {
+  id           String         @id @default(uuid())
+  postId       String?
+  submissionId String?
+  fileType     AttachmentType
+  fileUrl      String
+  fileName     String?
+  fileSize     Int?
+  sortOrder    Int            @default(0)
+  createdAt    DateTime       @default(now())
+
+  post       Post?              @relation(fields: [postId], references: [id], onDelete: Cascade)
+  submission ContentSubmission? @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+
+  @@map("attachments")
+}
+
+model Comment {
+  id              String   @id @default(uuid())
+  postId          String
+  authorAccountId String
+  parentCommentId String?
+  content         String
+  isDeleted       Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  post          Post      @relation(fields: [postId], references: [id], onDelete: Cascade)
+  author        Account   @relation(fields: [authorAccountId], references: [id], onDelete: Cascade)
+  parentComment Comment?  @relation("CommentReplies", fields: [parentCommentId], references: [id], onDelete: Cascade)
+  replies       Comment[] @relation("CommentReplies")
+
+  @@index([postId])
+  @@map("comments")
+}
+
+model PostLike {
+  id        String   @id @default(uuid())
+  postId    String
+  accountId String
+  createdAt DateTime @default(now())
+
+  post    Post    @relation(fields: [postId], references: [id], onDelete: Cascade)
+  account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, accountId])
+  @@map("post_likes")
+}
+
+model ContentSubmission {
+  id                  String           @id @default(uuid())
+  submitterAccountId  String
+  categoryId          String?
+  title               String?
+  content             String
+  status              SubmissionStatus @default(PENDING)
+  rejectionReason     String?
+  reviewedByAccountId String?
+  reviewedAt          DateTime?
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+
+  submitter   Account      @relation(fields: [submitterAccountId], references: [id], onDelete: Cascade)
+  category    Category?    @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  attachments Attachment[]
+
+  @@index([submitterAccountId, status])
+  @@map("content_submissions")
+}
+
+model PostDeletionRecord {
+  id                 String   @id @default(uuid())
+  postId             String   @unique
+  deletedByAccountId String
+  deletionReason     String?
+  postSnapshot       Json
+  deletedAt          DateTime @default(now())
+
+  post      Post    @relation(fields: [postId], references: [id], onDelete: Cascade)
+  deletedBy Account @relation(fields: [deletedByAccountId], references: [id], onDelete: Restrict)
+
+  @@map("post_deletion_records")
+}
+
+// -------------------------------------------------------------
+// 5. NOTIFICATIONS
+// -------------------------------------------------------------
+
+model Notification {
+  id        String           @id @default(uuid())
+  accountId String
+  type      NotificationType
+  title     String
+  message   String
+  data      Json?
+  isRead    Boolean          @default(false)
+  createdAt DateTime         @default(now())
+
+  account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId, isRead])
+  @@map("notifications")
+}
+
+model NotificationPreference {
+  id                   String   @id @default(uuid())
+  accountId            String   @unique
+  announcementsEnabled Boolean  @default(true)
+  pushEnabled          Boolean  @default(true)
+  emailEnabled         Boolean  @default(true)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@map("notification_preferences")
+}
+
+// -------------------------------------------------------------
+// 6. ADMINISTRATION & AUDIT
+// -------------------------------------------------------------
+
+model AdminActivity {
+  id             String   @id @default(uuid())
+  adminAccountId String
+  actionType     String   // e.g. "APPLICATION_APPROVED", "PAYMENT_WAIVED", "USER_SUSPENDED", "POST_DELETED"
+  targetType     String   // e.g. "MEMBERSHIP_APPLICATION", "ACCOUNT", "POST"
+  targetId       String
+  details        Json?
+  ipAddress      String?
+  createdAt      DateTime @default(now())
+
+  adminAccount Account @relation(fields: [adminAccountId], references: [id], onDelete: Cascade)
+
+  @@index([adminAccountId])
+  @@index([actionType])
+  @@map("admin_activities")
+}
